@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">VioTV</string>
+    <string name="share_to_tv">Open on TV (VioTV)</string>
+    <string name="tile_label">VioTV</string>
+    <string name="tile_tap_to_open">Tap to open</string>
+    <string name="tile_connected">Connected</string>
+    <string name="keepalive_channel_name">TV remote connection</string>
+    <string name="keepalive_channel_desc">Keeps VioTV connected to your TV</string>
 </resources>

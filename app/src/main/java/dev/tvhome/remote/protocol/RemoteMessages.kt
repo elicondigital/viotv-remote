@@ -52,6 +52,7 @@ object RemoteKeyCode {
     const val MENU = 82
     const val SEARCH = 84
     const val MEDIA_PLAY_PAUSE = 85
+    const val MEDIA_PAUSE = 127
     const val MEDIA_REWIND = 89
     const val MEDIA_FAST_FORWARD = 90
     const val VOLUME_MUTE = 164
@@ -64,7 +65,7 @@ data class DeviceIdentity(
     val vendor: String,
     val osVersion: String,
     val appName: String = "VioTV",
-    val appVersion: String = "1.1.0",
+    val appVersion: String = "1.2.0",
 )
 
 object RemoteMessages {

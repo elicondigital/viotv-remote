@@ -37,8 +37,8 @@ android {
         applicationId = "dev.tvhome.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -49,6 +49,11 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                if (releaseStorePath.endsWith(".p12", ignoreCase = true) ||
+                    releaseStorePath.endsWith(".pkcs12", ignoreCase = true)
+                ) {
+                    storeType = "PKCS12"
+                }
             }
         }
     }
