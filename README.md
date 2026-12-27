@@ -1,1 +1,53 @@
-# viotv-remote
+# VioTV
+
+VioTV (`dev.tvhome.remote`) is a fast, ad-free Android phone remote and companion app for Android TV and Google TV. It uses **Android TV Remote Protocol v2** over local Wi-Fi. ADB and Accessibility are not required.
+
+The companion TV launcher lives at [https://github.com/elicondigital/viotv-launcher](https://github.com/elicondigital/viotv-launcher).
+
+## Features
+
+- Automatic mDNS Wi-Fi TV discovery (`_androidtvremote2._tcp`) with a manual IP fallback
+- One-time 6-character PIN TLS pairing, then auto-reconnect
+- D-pad and a tap-to-OK swipe trackpad
+- Full media, volume, and power controls
+- Quick app launch shortcuts and custom deep links
+- Native phone keyboard IME typing into TV text fields
+- Dual voice search: native TV mic PCM streaming, plus phone voice-to-text dictation
+- Extensible `CompanionClient` hook for `viotv-launcher`
+
+Some TV apps draw a custom on-screen keyboard and ignore the system IME. If typed text does not appear, focus the field on the TV first or use the D-pad to enter characters.
+
+## Pairing
+
+1. Connect the phone and the TV to the same Wi-Fi network.
+2. Open VioTV and pick a discovered TV, or enter the TV IP address.
+3. Type the 6-character PIN shown on the TV.
+4. After pairing, VioTV reconnects automatically the next time the app opens.
+
+## Building from source
+
+Requirements: JDK 17 or newer and an Android SDK with API 35.
+
+```bash
+./gradlew test
+./gradlew assembleDebug
+```
+
+Debug builds use the default Android debug signing config, so a fresh clone can build without extra setup.
+
+Optional release signing reads `keystore.properties` or these environment variables:
+
+- `VIOTV_KEYSTORE_PATH`
+- `VIOTV_KEYSTORE_PASSWORD`
+- `VIOTV_KEY_ALIAS`
+- `VIOTV_KEY_PASSWORD`
+
+Copy `keystore.properties.example` to `keystore.properties` and fill in your own values. If no release keystore is configured, `assembleRelease` falls back to debug signing.
+
+```bash
+./gradlew assembleRelease
+```
+
+## License
+
+MIT License. Copyright (c) 2026 Elicon Digital. See [LICENSE](LICENSE).
