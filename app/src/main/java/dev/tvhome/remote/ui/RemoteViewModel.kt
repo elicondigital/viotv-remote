@@ -16,6 +16,9 @@ import dev.tvhome.remote.pairing.PairingSession
 import dev.tvhome.remote.protocol.AppLinks
 import dev.tvhome.remote.protocol.AppShortcut
 import dev.tvhome.remote.protocol.RemoteKeyCode
+import dev.tvhome.remote.update.InstallLaunch
+import dev.tvhome.remote.update.UpdateChecker
+import dev.tvhome.remote.update.UpdateInstaller
 import dev.tvhome.remote.voice.PhoneDictation
 import dev.tvhome.remote.voice.TvVoiceStreamer
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +40,8 @@ data class RemoteScreenState(
     val pairingError: String? = null,
     val keyboardOpen: Boolean = false,
     val keyboardDraft: String = "",
-    val trackpadEnabled: Boolean = false,
+    val trackpadEnabled: Boolean = true,
+    val updateBanner: UpdateBannerState = UpdateBannerState(),
     val tvVoiceActive: Boolean = false,
     val phoneDictationActive: Boolean = false,
     val customLinkDraft: String = "",
@@ -75,6 +79,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         val connectivity = application.getSystemService(ConnectivityManager::class.java)
         runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }
         autoReconnect()
+        checkForUpdate()
     }
 
     fun onResume() {
@@ -174,6 +179,84 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleTrackpad() {
         local.value = local.value.copy(trackpadEnabled = !local.value.trackpadEnabled)
+    }
+
+    fun setTrackpadEnabled(enabled: Boolean) {
+        local.value = local.value.copy(trackpadEnabled = enabled)
+    }
+
+    fun dismissUpdate() {
+        local.value = local.value.copy(
+            updateBanner = local.value.updateBanner.copy(dismissed = true, message = null),
+        )
+    }
+
+    fun startUpdate() {
+        val update = local.value.updateBanner.update ?: return
+        if (local.value.updateBanner.downloading) return
+        viewModelScope.launch {
+            local.value = local.value.copy(
+                updateBanner = local.value.updateBanner.copy(
+                    downloading = true,
+                    progress = 0,
+                    message = null,
+                    dismissed = false,
+                ),
+            )
+            try {
+                val installer = UpdateInstaller(getApplication())
+                val apk = withContext(Dispatchers.IO) {
+                    installer.downloadApk(update.apkDownloadUrl) { pct ->
+                        local.value = local.value.copy(
+                            updateBanner = local.value.updateBanner.copy(progress = pct),
+                        )
+                    }
+                }
+                when (val launch = installer.launchInstaller(apk)) {
+                    InstallLaunch.Started -> {
+                        local.value = local.value.copy(
+                            updateBanner = local.value.updateBanner.copy(
+                                downloading = false,
+                                progress = 100,
+                                message = "Opening installer",
+                            ),
+                        )
+                    }
+                    InstallLaunch.NeedsUnknownSources -> {
+                        local.value = local.value.copy(
+                            updateBanner = local.value.updateBanner.copy(
+                                downloading = false,
+                                message = "Allow installs from VioTV, then tap Update again",
+                            ),
+                        )
+                    }
+                    is InstallLaunch.Failed -> {
+                        local.value = local.value.copy(
+                            updateBanner = local.value.updateBanner.copy(
+                                downloading = false,
+                                message = launch.message,
+                            ),
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                local.value = local.value.copy(
+                    updateBanner = local.value.updateBanner.copy(
+                        downloading = false,
+                        message = error.message ?: "Update download failed",
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun checkForUpdate() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = UpdateChecker(dev.tvhome.remote.BuildConfig.VERSION_NAME).check() ?: return@launch
+            local.value = local.value.copy(
+                updateBanner = UpdateBannerState(update = found),
+            )
+        }
     }
 
     fun openKeyboard(open: Boolean) {

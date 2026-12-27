@@ -8,11 +8,13 @@ The companion TV launcher lives at [https://github.com/elicondigital/viotv-launc
 
 - Automatic mDNS Wi-Fi TV discovery (`_androidtvremote2._tcp`) with a manual IP fallback
 - One-time 6-character PIN TLS pairing, then auto-reconnect
+- Single-screen ergonomic remote layout with no scrolling on standard phones
 - D-pad and a tap-to-OK swipe trackpad
-- Full media, volume, and power controls
-- Quick app launch shortcuts and custom deep links
+- Vertical TV-style volume rocker, plus mute and power in the top bar
+- Full media controls and quick app launch shortcuts with custom deep links
 - Native phone keyboard IME typing into TV text fields
 - Dual voice search: native TV mic PCM streaming, plus phone voice-to-text dictation
+- GitHub Releases update check with in-app APK download and install
 - Extensible `CompanionClient` hook for `viotv-launcher`
 
 Some TV apps draw a custom on-screen keyboard and ignore the system IME. If typed text does not appear, focus the field on the TV first or use the D-pad to enter characters.
@@ -23,6 +25,10 @@ Some TV apps draw a custom on-screen keyboard and ignore the system IME. If type
 2. Open VioTV and pick a discovered TV, or enter the TV IP address.
 3. Type the 6-character PIN shown on the TV.
 4. After pairing, VioTV reconnects automatically the next time the app opens.
+
+## Updates
+
+On launch, VioTV checks the latest GitHub Release. If a newer `vX.Y.Z` build is available, a slim banner offers an in-app download and install. Allow installs from VioTV if Android asks, then tap Update again.
 
 ## Building from source
 

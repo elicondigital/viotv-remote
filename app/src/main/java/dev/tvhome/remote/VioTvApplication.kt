@@ -32,7 +32,7 @@ class VioTvApplication : Application() {
                 vendor = Build.MANUFACTURER ?: "Android",
                 osVersion = Build.VERSION.RELEASE ?: "14",
                 appName = "VioTV",
-                appVersion = "1.0.2",
+                appVersion = BuildConfig.VERSION_NAME,
             ),
         )
         companion = UnavailableCompanionClient()

@@ -30,29 +30,48 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SSLSocket
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
-class RemoteSession(
-    private val certificates: ClientCertificateStore,
+class RemoteSession internal constructor(
+    certificates: ClientCertificateStore,
     private val store: DeviceStore,
     private val identity: DeviceIdentity,
+    private val transportFactory: RemoteTransportFactory,
+    private val reconnectBaseDelayMs: Long,
 ) {
+    constructor(
+        certificates: ClientCertificateStore,
+        store: DeviceStore,
+        identity: DeviceIdentity,
+    ) : this(
+        certificates = certificates,
+        store = store,
+        identity = identity,
+        transportFactory = SslRemoteTransportFactory(certificates),
+        reconnectBaseDelayMs = 1_000L,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendMutex = Mutex()
+    private val connectMutex = Mutex()
     private val machine = ConnectionStateMachine()
     private val ime = ImeSession()
     private val running = AtomicBoolean(false)
+    private val gate = ConnectionGate()
 
-    private var socket: SSLSocket? = null
+    private var socket: RemoteTransport? = null
+    private var socketGeneration: Long = 0L
     private var readerJob: Job? = null
     private var reconnectJob: Job? = null
     private var target: SavedDevice? = null
+    private var liveDevice: SavedDevice? = null
     private var features: Int = RemoteFeature.REQUESTED
-    private var backoffMs = 1_000L
+    private var backoffMs = reconnectBaseDelayMs
     private var voiceWaiter: ((ParsedRemoteMessage.VoiceBegin) -> Unit)? = null
+
+    internal val connectOpenCount = AtomicInteger(0)
 
     private val _snapshot = MutableStateFlow(RemoteUiSnapshot())
     val snapshot: StateFlow<RemoteUiSnapshot> = _snapshot
@@ -60,12 +79,20 @@ class RemoteSession(
     fun connect(device: SavedDevice, reconnecting: Boolean = false) {
         target = device
         running.set(true)
-        reconnectJob?.cancel()
-        readerJob?.cancel()
         scope.launch {
-            machine.on(if (reconnecting) ConnectionEvent.RETRY else ConnectionEvent.START_CONNECT)
-            publish(if (reconnecting) "Reconnecting to ${device.name}" else "Connecting to ${device.name}")
-            openSocket(device)
+            connectMutex.withLock {
+                val current = liveDevice
+                val sameTarget = current != null &&
+                    current.host == device.host &&
+                    current.remotePort == device.remotePort
+                val generation = gate.beginConnect(sameLiveTarget = sameTarget, force = !sameTarget)
+                    ?: return@withLock
+                liveDevice = device
+                reconnectJob?.cancel()
+                machine.on(if (reconnecting) ConnectionEvent.RETRY else ConnectionEvent.START_CONNECT)
+                publish(if (reconnecting) "Reconnecting to ${device.name}" else "Connecting to ${device.name}")
+                openSocket(device, generation)
+            }
         }
     }
 
@@ -73,6 +100,8 @@ class RemoteSession(
         running.set(!userInitiated && target != null)
         reconnectJob?.cancel()
         readerJob?.cancel()
+        gate.invalidate()
+        liveDevice = if (userInitiated) null else liveDevice
         closeSocket()
         if (userInitiated) {
             machine.on(ConnectionEvent.DISCONNECT)
@@ -178,56 +207,68 @@ class RemoteSession(
         send(RemoteMessages.voiceEnd(sessionId))
     }
 
-    private suspend fun openSocket(device: SavedDevice) {
+    internal fun currentGeneration(): Long = gate.activeGeneration
+
+    internal fun currentSocketClosed(): Boolean = socket?.isClosed ?: true
+
+    internal fun handleDropForTest(generation: Long, error: Exception) {
+        handleDrop(generation, error)
+    }
+
+    private suspend fun openSocket(device: SavedDevice, generation: Long) {
         try {
+            if (!gate.isCurrent(generation)) return
             closeSocket()
-            val ssl = certificates.sslContext(device.serverCertSha256)
-            val next = ssl.socketFactory.createSocket() as SSLSocket
-            next.soTimeout = 20_000
-            next.tcpNoDelay = true
-            next.connect(InetSocketAddress(device.host, device.remotePort), 8_000)
-            next.enabledProtocols = next.enabledProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
-            next.startHandshake()
+            readerJob?.cancel()
+            val next = transportFactory.open(device)
+            connectOpenCount.incrementAndGet()
+            if (!gate.isCurrent(generation)) {
+                runCatching { next.close() }
+                return
+            }
             socket = next
+            socketGeneration = generation
             ime.reset()
-            startReader(next, device)
+            startReader(next, device, generation)
         } catch (error: Exception) {
-            handleDrop(error)
+            handleDrop(generation, error)
         }
     }
 
-    private fun startReader(active: SSLSocket, device: SavedDevice) {
+    private fun startReader(active: RemoteTransport, device: SavedDevice, generation: Long) {
         readerJob = scope.launch {
             val deframer = FrameDeframer()
             val input = active.inputStream
             val buf = ByteArray(8192)
             var heard = false
             try {
-                while (isActive && running.get()) {
+                while (isActive && running.get() && gate.isCurrent(generation)) {
                     val n = input.read(buf)
                     if (n < 0) throw IOException("TV closed the connection")
                     heard = true
                     val frames = deframer.feed(buf.copyOf(n))
-                    frames.forEach { handleFrame(it, device) }
+                    frames.forEach { handleFrame(it, device, generation) }
                 }
             } catch (error: Exception) {
+                if (!gate.isCurrent(generation)) return@launch
                 if (!heard) {
-                    handleDrop(IOException("TV refused the remote certificate. Pair again if needed.", error))
+                    handleDrop(generation, IOException("TV refused the remote certificate. Pair again if needed.", error))
                 } else {
-                    handleDrop(error)
+                    handleDrop(generation, error)
                 }
             }
         }
     }
 
-    private fun handleFrame(raw: ByteArray, device: SavedDevice) {
+    private fun handleFrame(raw: ByteArray, device: SavedDevice, generation: Long) {
+        if (!gate.isCurrent(generation)) return
         when (val message = RemoteMessages.parse(raw)) {
             is ParsedRemoteMessage.Configure -> {
                 features = RemoteFeature.REQUESTED and message.features
                 if (features and RemoteFeature.KEY == 0) {
                     features = features or RemoteFeature.KEY
                 }
-                send(RemoteMessages.configure(features, identity))
+                send(RemoteMessages.configure(features, identity), generation)
                 val updated = device.copy(
                     manufacturer = message.vendor.ifBlank { device.manufacturer },
                     model = message.model.ifBlank { device.model },
@@ -237,12 +278,12 @@ class RemoteSession(
                 target = updated
             }
             is ParsedRemoteMessage.SetActive -> {
-                send(RemoteMessages.setActive(features))
-                markConnected(device)
+                send(RemoteMessages.setActive(features), generation)
+                markConnected(device, generation)
             }
             is ParsedRemoteMessage.PingRequest -> {
-                send(RemoteMessages.pingResponse(message.value))
-                if (machine.status != ConnectionStatus.CONNECTED) markConnected(device)
+                send(RemoteMessages.pingResponse(message.value), generation)
+                if (machine.status != ConnectionStatus.CONNECTED) markConnected(device, generation)
             }
             is ParsedRemoteMessage.ImeKeyInject -> {
                 ime.onImeKeyInject(
@@ -281,12 +322,14 @@ class RemoteSession(
         }
     }
 
-    private fun markConnected(device: SavedDevice) {
-        backoffMs = 1_000L
+    private fun markConnected(device: SavedDevice, generation: Long) {
+        if (!gate.markConnected(generation)) return
+        backoffMs = reconnectBaseDelayMs
         machine.on(ConnectionEvent.CONNECTED)
         val updated = device.copy(lastConnectedAt = System.currentTimeMillis(), paired = true)
         store.upsert(updated)
         target = updated
+        liveDevice = updated
         _snapshot.update {
             it.copy(
                 status = ConnectionStatus.CONNECTED,
@@ -297,9 +340,11 @@ class RemoteSession(
         }
     }
 
-    private fun handleDrop(error: Exception) {
-        closeSocket()
+    private fun handleDrop(generation: Long, error: Exception) {
+        if (!gate.shouldHandleDrop(generation)) return
+        closeSocket(generation)
         if (!running.get()) {
+            liveDevice = null
             machine.on(ConnectionEvent.DISCONNECT)
             publish("Disconnected")
             return
@@ -321,30 +366,37 @@ class RemoteSession(
         reconnectJob = scope.launch {
             delay(backoffMs)
             backoffMs = min(backoffMs * 2, 15_000L)
-            if (running.get()) {
+            if (!running.get()) return@launch
+            connectMutex.withLock {
+                val generation = gate.beginConnect(sameLiveTarget = true, force = false) ?: return@withLock
                 machine.on(ConnectionEvent.RETRY)
                 publish("Reconnecting to ${device.name}")
-                openSocket(device)
+                openSocket(device, generation)
             }
         }
     }
 
-    private fun send(payload: ByteArray) {
+    private fun send(payload: ByteArray, generation: Long = gate.activeGeneration) {
         scope.launch {
             sendMutex.withLock {
+                if (!gate.isCurrent(generation)) return@withLock
                 val active = socket ?: return@withLock
                 try {
                     VarintFraming.writeFrame(active.outputStream, payload)
                 } catch (error: Exception) {
-                    handleDrop(error)
+                    handleDrop(generation, error)
                 }
             }
         }
     }
 
-    private fun closeSocket() {
+    private fun closeSocket(generation: Long? = null) {
+        if (generation != null && socketGeneration != 0L && generation != socketGeneration) {
+            return
+        }
         runCatching { socket?.close() }
         socket = null
+        socketGeneration = 0L
     }
 
     private fun publish(detail: String) {
