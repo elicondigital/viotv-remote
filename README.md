@@ -17,6 +17,17 @@ The companion TV launcher lives at [https://github.com/elicondigital/viotv-launc
 - GitHub Releases update check with in-app APK download and install
 - Extensible `CompanionClient` hook for `viotv-launcher`
 
+## New in v1.2.0
+
+- Sticky foreground notification while connected, with Play/Pause, Mute, volume, and Disconnect actions
+- Quick Settings tile that shows the connected TV name and opens VioTV
+- Phone hardware volume buttons can control TV volume while the remote is open
+- Share a link from another app and open it on the TV
+- Paste the phone clipboard into the focused TV text field
+- Optional auto-pause when an incoming phone call rings
+- Sleep timer for 15, 30, 45, or 60 minutes, shown on the remote and in the notification
+- Remote Options sheet, opened from the Connected status pill, keeps the main remote uncluttered
+
 Some TV apps draw a custom on-screen keyboard and ignore the system IME. If typed text does not appear, focus the field on the TV first or use the D-pad to enter characters.
 
 ## Pairing
@@ -25,6 +36,12 @@ Some TV apps draw a custom on-screen keyboard and ignore the system IME. If type
 2. Open VioTV and pick a discovered TV, or enter the TV IP address.
 3. Type the 6-character PIN shown on the TV.
 4. After pairing, VioTV reconnects automatically the next time the app opens.
+
+## Remote Options
+
+Tap the Connected pill to open Remote Options. From there you can toggle hardware volume, enable auto-pause on incoming calls, start a sleep timer, and add the Quick Settings tile.
+
+Hardware volume is on by default. Auto-pause on call is off by default and asks for phone state permission only when you turn it on.
 
 ## Updates
 
@@ -48,7 +65,7 @@ Optional release signing reads `keystore.properties` or these environment variab
 - `VIOTV_KEY_ALIAS`
 - `VIOTV_KEY_PASSWORD`
 
-Copy `keystore.properties.example` to `keystore.properties` and fill in your own values. If no release keystore is configured, `assembleRelease` falls back to debug signing.
+Copy `keystore.properties.example` to `keystore.properties` and fill in your own values. PKCS12 stores (`.p12`) are supported. If no release keystore is configured, `assembleRelease` falls back to debug signing.
 
 ```bash
 ./gradlew assembleRelease

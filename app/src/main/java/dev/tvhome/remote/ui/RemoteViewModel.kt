@@ -1,6 +1,8 @@
 package dev.tvhome.remote.ui
 
 import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.lifecycle.AndroidViewModel
@@ -16,6 +18,8 @@ import dev.tvhome.remote.pairing.PairingSession
 import dev.tvhome.remote.protocol.AppLinks
 import dev.tvhome.remote.protocol.AppShortcut
 import dev.tvhome.remote.protocol.RemoteKeyCode
+import dev.tvhome.remote.service.RemoteKeepAliveService
+import dev.tvhome.remote.share.ShareLaunchCoordinator
 import dev.tvhome.remote.update.InstallLaunch
 import dev.tvhome.remote.update.UpdateChecker
 import dev.tvhome.remote.update.UpdateInstaller
@@ -48,6 +52,10 @@ data class RemoteScreenState(
     val showCustomLink: Boolean = false,
     val banner: String? = null,
     val shortcuts: List<AppShortcut> = AppLinks.defaults,
+    val optionsOpen: Boolean = false,
+    val hardwareVolumeEnabled: Boolean = true,
+    val autoPauseOnCall: Boolean = false,
+    val sleepMinutes: Int? = null,
 )
 
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,7 +66,13 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     private val dictation = PhoneDictation(application)
     private var pairingSession: PairingSession? = null
 
-    private val local = MutableStateFlow(RemoteScreenState(saved = app.store.load()))
+    private val local = MutableStateFlow(
+        RemoteScreenState(
+            saved = app.store.load(),
+            hardwareVolumeEnabled = app.preferences.hardwareVolumeEnabled,
+            autoPauseOnCall = app.preferences.autoPauseOnCall,
+        ),
+    )
 
     val state: StateFlow<RemoteScreenState> = combine(
         local,
@@ -80,6 +94,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }
         autoReconnect()
         checkForUpdate()
+        viewModelScope.launch {
+            app.keepAlive.sleepMinutes.collect { minutes ->
+                local.value = local.value.copy(sleepMinutes = minutes)
+            }
+        }
+        viewModelScope.launch {
+            app.shareBanner.collect { message ->
+                if (!message.isNullOrBlank()) {
+                    local.value = local.value.copy(banner = message)
+                }
+            }
+        }
     }
 
     fun onResume() {
@@ -328,6 +354,82 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun stopPhoneDictation() {
         dictation.stop()
         local.value = local.value.copy(phoneDictationActive = false)
+    }
+
+    fun openOptions(open: Boolean) {
+        local.value = local.value.copy(optionsOpen = open)
+    }
+
+    fun setHardwareVolumeEnabled(enabled: Boolean) {
+        app.preferences.hardwareVolumeEnabled = enabled
+        app.keepAlive.setHardwareVolume(enabled)
+        local.value = local.value.copy(hardwareVolumeEnabled = enabled)
+    }
+
+    fun setAutoPauseOnCall(enabled: Boolean) {
+        app.preferences.autoPauseOnCall = enabled
+        app.keepAlive.setAutoPause(enabled)
+        local.value = local.value.copy(autoPauseOnCall = enabled)
+    }
+
+    fun onPhonePermissionResult(granted: Boolean) {
+        if (!granted) {
+            setAutoPauseOnCall(false)
+            local.value = local.value.copy(banner = "Phone permission is needed to auto-pause on calls")
+        }
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        if (app.session.snapshot.value.status != ConnectionStatus.CONNECTED) {
+            local.value = local.value.copy(banner = "Connect to a TV to start the sleep timer")
+            return
+        }
+        app.keepAlive.startSleep(minutes)
+        RemoteKeepAliveService.startSleep(getApplication(), minutes)
+        local.value = local.value.copy(optionsOpen = false, banner = "Sleep timer set for ${minutes}m")
+    }
+
+    fun cancelSleepTimer() {
+        app.keepAlive.cancelSleep()
+        RemoteKeepAliveService.cancelSleep(getApplication())
+        local.value = local.value.copy(banner = "Sleep timer cancelled")
+    }
+
+    fun handleSharedText(text: String?) {
+        val last = app.store.load().filter { it.paired }.maxByOrNull { it.lastConnectedAt }
+        val plan = ShareLaunchCoordinator.plan(text, app.session.snapshot.value.status, last)
+        if (plan == null) {
+            local.value = local.value.copy(banner = "No link found in the shared text")
+            return
+        }
+        local.value = local.value.copy(banner = plan.message)
+        when {
+            plan.launchNow -> app.session.launchApp(plan.url)
+            plan.autoConnect != null -> {
+                app.keepAlive.pendingShareUrl = plan.url
+                app.session.connect(plan.autoConnect)
+            }
+            else -> app.keepAlive.pendingShareUrl = plan.url
+        }
+    }
+
+    fun pasteClipboard() {
+        val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
+        val clip = clipboard?.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0).coerceToText(getApplication()).toString()
+        } else {
+            ""
+        }
+        val hasText = clipboard?.primaryClipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) == true ||
+            clipboard?.primaryClipDescription?.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) == true ||
+            text.isNotBlank()
+        if (!hasText || text.isBlank()) {
+            local.value = local.value.copy(banner = "Clipboard is empty")
+            return
+        }
+        local.value = local.value.copy(keyboardDraft = text, banner = "Pasted to TV")
+        app.session.sendImeText(text, replaceAll = false)
     }
 
     fun trackpad(action: TrackpadAction) {

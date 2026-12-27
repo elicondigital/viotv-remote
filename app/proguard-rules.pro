@@ -6,3 +6,5 @@
 -dontwarn javax.naming.**
 -keep class dev.tvhome.remote.protocol.** { *; }
 -keep class dev.tvhome.remote.pairing.** { *; }
+-keep class dev.tvhome.remote.service.** { *; }
+-keep class dev.tvhome.remote.tile.** { *; }

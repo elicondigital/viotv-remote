@@ -27,8 +27,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,12 +74,17 @@ import dev.tvhome.remote.protocol.RemoteKeyCode
 fun VioTvApp(
     viewModel: RemoteViewModel,
     onNeedMic: (MicAction) -> Unit,
+    onNeedNotifications: () -> Unit = {},
+    onNeedPhoneState: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val view = LocalView.current
     val context = LocalContext.current
     var manualIp by remember { mutableStateOf("") }
     val connected = state.snapshot.status == ConnectionStatus.CONNECTED
+    LaunchedEffect(connected) {
+        if (connected) onNeedNotifications()
+    }
 
     fun haptic() {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -103,6 +111,10 @@ fun VioTvApp(
         ) {
             Header(
                 state = state,
+                onOpenOptions = {
+                    haptic()
+                    viewModel.openOptions(true)
+                },
                 onMute = if (connected) {
                     {
                         haptic()
@@ -125,6 +137,11 @@ fun VioTvApp(
                 onUpdate = { viewModel.startUpdate() },
                 onDismiss = { viewModel.dismissUpdate() },
             )
+            if (connected) {
+                state.banner?.let {
+                    Text(it, color = Warn, fontSize = 12.sp, maxLines = 1)
+                }
+            }
             if (!connected) {
                 Column(
                     modifier = Modifier
@@ -232,10 +249,31 @@ fun VioTvApp(
             onBackspace = { viewModel.keyboardBackspace() },
             onClear = { viewModel.keyboardClear() },
             onEnter = { viewModel.keyboardEnter() },
+            onPaste = { viewModel.pasteClipboard() },
             onDictate = {
                 requestMic(MicAction.PHONE_DICTATION) { viewModel.startPhoneDictation() }
             },
             onDismiss = { viewModel.openKeyboard(false) },
+        )
+    }
+
+    if (state.optionsOpen) {
+        RemoteOptionsSheet(
+            hardwareVolumeEnabled = state.hardwareVolumeEnabled,
+            autoPauseOnCall = state.autoPauseOnCall,
+            sleepMinutes = state.sleepMinutes,
+            onHardwareVolume = viewModel::setHardwareVolumeEnabled,
+            onAutoPause = { enabled ->
+                if (enabled) {
+                    viewModel.setAutoPauseOnCall(true)
+                    onNeedPhoneState()
+                } else {
+                    viewModel.setAutoPauseOnCall(false)
+                }
+            },
+            onSleep = viewModel::startSleepTimer,
+            onCancelSleep = viewModel::cancelSleepTimer,
+            onDismiss = { viewModel.openOptions(false) },
         )
     }
 }
@@ -243,6 +281,7 @@ fun VioTvApp(
 @Composable
 private fun Header(
     state: RemoteScreenState,
+    onOpenOptions: () -> Unit,
     onMute: (() -> Unit)? = null,
     onPower: (() -> Unit)? = null,
 ) {
@@ -268,6 +307,7 @@ private fun Header(
                 .clip(RoundedCornerShape(20.dp))
                 .background(Panel)
                 .border(1.dp, Line, RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenOptions)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             Box(
@@ -278,6 +318,32 @@ private fun Header(
             )
             Spacer(Modifier.width(6.dp))
             Text(pill, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Default.Tune,
+                contentDescription = "Remote Options",
+                tint = color,
+                modifier = Modifier.size(14.dp),
+            )
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        state.sleepMinutes?.let { minutes ->
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${minutes}m",
+                color = Night,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Mint)
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+            )
         }
         if (onMute != null) {
             Spacer(Modifier.width(8.dp))
@@ -415,6 +481,7 @@ private fun KeyboardSheet(
     onBackspace: () -> Unit,
     onClear: () -> Unit,
     onEnter: () -> Unit,
+    onPaste: () -> Unit,
     onDictate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -455,6 +522,7 @@ private fun KeyboardSheet(
                 Pill("Clear", Modifier.weight(1f), onClick = onClear)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Paste", Modifier.weight(1f), icon = Icons.Default.ContentPaste, onClick = onPaste)
                 Pill("Enter / Search", Modifier.weight(1f), onClick = onEnter)
                 Pill(if (dictating) "Listening..." else "Dictate", Modifier.weight(1f), icon = Icons.Default.Mic, onClick = onDictate)
             }
