@@ -1,5 +1,6 @@
 package dev.tvhome.remote.service
 
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import dev.tvhome.remote.VioTvApplication
 import dev.tvhome.remote.call.CallPauseHandler
 import dev.tvhome.remote.data.ConnectionStatus
 import dev.tvhome.remote.protocol.RemoteKeyCode
+import dev.tvhome.remote.tile.VioTvTileService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +45,7 @@ class RemoteKeepAliveService : Service() {
             ACTION_DISCONNECT -> {
                 app.session.disconnect(userInitiated = true)
                 stopKeepAlive()
-                return START_NOT_STICKY
+                return START_MODE
             }
             ACTION_SLEEP_START -> {
                 val minutes = intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0)
@@ -52,28 +54,36 @@ class RemoteKeepAliveService : Service() {
             ACTION_SLEEP_CANCEL -> app.keepAlive.cancelSleep()
             ACTION_STOP -> {
                 stopKeepAlive()
-                return START_NOT_STICKY
+                return START_MODE
             }
         }
         if (!shouldStayAlive()) {
             stopKeepAlive()
-            return START_NOT_STICKY
+            return START_MODE
         }
         if (!promoteToForeground()) {
             stopSelf()
-            return START_NOT_STICKY
+            return START_MODE
         }
         watchSession()
         watchSleep()
         syncCallMonitor()
-        return START_STICKY
+        return START_MODE
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        KeepAliveTaskCleanup(taskRemovedActions()).handleTaskRemoved()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         snapshotJob?.cancel()
         sleepJob?.cancel()
+        snapshotJob = null
+        sleepJob = null
         callMonitor?.stop()
         callMonitor = null
+        clearForegroundNotification()
         scope.cancel()
         super.onDestroy()
     }
@@ -116,7 +126,7 @@ class RemoteKeepAliveService : Service() {
 
     private fun refreshNotification() {
         if (!startedForeground) return
-        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         runCatching {
             manager.notify(KeepAliveNotifications.NOTIFICATION_ID, currentNotification())
         }
@@ -199,14 +209,57 @@ class RemoteKeepAliveService : Service() {
         callMonitor?.stop()
         callMonitor = null
         app.keepAlive.cancelSleep()
-        if (startedForeground) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            startedForeground = false
-        }
+        clearForegroundNotification()
         stopSelf()
     }
 
+    private fun taskRemovedActions(): KeepAliveTaskCleanup.Actions {
+        return object : KeepAliveTaskCleanup.Actions {
+            override fun cancelSleepTimer() {
+                snapshotJob?.cancel()
+                sleepJob?.cancel()
+                snapshotJob = null
+                sleepJob = null
+                app.keepAlive.cancelSleep()
+            }
+
+            override fun disconnectRemoteSession() {
+                app.session.disconnect(userInitiated = true)
+            }
+
+            override fun clearForegroundNotification() {
+                this@RemoteKeepAliveService.clearForegroundNotification()
+            }
+
+            override fun refreshQuickSettingsTile() {
+                VioTvTileService.requestUpdate(this@RemoteKeepAliveService)
+            }
+
+            override fun stopKeepAliveService() {
+                callMonitor?.stop()
+                callMonitor = null
+                stopSelf()
+            }
+        }
+    }
+
+    private fun clearForegroundNotification() {
+        if (startedForeground) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            startedForeground = false
+        } else {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        KeepAliveNotifications.cancel(this)
+    }
+
     companion object {
+        const val START_MODE = KeepAliveTaskCleanup.START_MODE
         const val ACTION_START = "dev.tvhome.remote.action.KEEPALIVE_START"
         const val ACTION_STOP = "dev.tvhome.remote.action.KEEPALIVE_STOP"
         const val ACTION_PLAY_PAUSE = "dev.tvhome.remote.action.PLAY_PAUSE"

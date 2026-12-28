@@ -15,6 +15,11 @@ object KeepAliveNotifications {
     const val CHANNEL_ID = "viotv_remote_keepalive"
     const val NOTIFICATION_ID = 1201
 
+    fun cancel(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(NOTIFICATION_ID) }
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return

@@ -17,6 +17,11 @@ The companion TV launcher lives at [https://github.com/elicondigital/viotv-launc
 - GitHub Releases update check with in-app APK download and install
 - Extensible `CompanionClient` hook for `viotv-launcher`
 
+## New in v1.2.1
+
+- Clearing VioTV from Recents now disconnects the TV session and removes the sticky keep-alive notification
+- Home, app switching, and screen lock still keep the remote connected while you watch TV
+
 ## New in v1.2.0
 
 - Sticky foreground notification while connected, with Play/Pause, Mute, volume, and Disconnect actions

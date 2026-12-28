@@ -65,7 +65,7 @@ data class DeviceIdentity(
     val vendor: String,
     val osVersion: String,
     val appName: String = "VioTV",
-    val appVersion: String = "1.2.0",
+    val appVersion: String = "1.2.1",
 )
 
 object RemoteMessages {

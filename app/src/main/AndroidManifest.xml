@@ -64,7 +64,7 @@
             android:name=".service.RemoteKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
-            android:stopWithTask="false">
+            android:stopWithTask="true">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the VioTV Wi-Fi remote session alive while connected to a TV" />
